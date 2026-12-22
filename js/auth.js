@@ -7,55 +7,29 @@
  */
 
 /**
- * Known admin emails that should automatically get admin access.
- * Update this list to match your actual admin account(s).
+ * Creates the profile row if it is missing. New profiles are always
+ * customers: admins are set in the Supabase dashboard, never from the browser.
  */
-const ADMIN_EMAILS = [
-  "admin@desidine.com",
-  "admin@example.com",
-  "ummeaimen.8663@gmail.com",
-];
-
-function isAdminEmail(email) {
-  return ADMIN_EMAILS.includes((email || "").trim().toLowerCase());
-}
-
-function getUserDisplayName(user, fallbackName = "") {
-  return (
-    fallbackName ||
-    user?.user_metadata?.full_name ||
-    user?.app_metadata?.full_name ||
-    (user?.email ? user.email.split("@")[0] : "User")
-  );
-}
-
-async function syncProfileRole(user, fallbackName = "") {
+async function ensureProfile(user, fallbackName = "") {
   if (!user) return null;
 
-  const desiredRole = isAdminEmail(user.email) ? "admin" : "customer";
   const existingProfile = await getProfile(user.id);
 
+  if (existingProfile) return existingProfile;
+
   const fullName =
-    existingProfile?.full_name ||
     fallbackName ||
     user.user_metadata?.full_name ||
     (user.email ? user.email.split("@")[0] : "User");
 
-  if (!existingProfile || existingProfile.role !== desiredRole) {
-    const { error: upsertError } = await window.db
-      .from("profiles")
-      .upsert(
-        {
-          id: user.id,
-          full_name: fullName,
-          role: desiredRole,
-        },
-        { onConflict: "id" }
-      );
+  const { error: insertError } = await window.db.from("profiles").insert({
+    id: user.id,
+    full_name: fullName,
+    role: "customer",
+  });
 
-    if (upsertError) {
-      console.error("Profile role sync error:", upsertError);
-    }
+  if (insertError) {
+    console.error("Profile creation error:", insertError);
   }
 
   return getProfile(user.id);
@@ -76,12 +50,11 @@ async function registerUser(fullName, email, password) {
   if (error) throw error;
 
   if (data.user) {
-    const role = isAdminEmail(email) ? "admin" : "customer";
     const { error: profileError } = await window.db.from("profiles").upsert(
       {
         id: data.user.id,
         full_name: fullName,
-        role,
+        role: "customer",
       },
       { onConflict: "id" }
     );
@@ -105,7 +78,7 @@ async function loginUser(email, password) {
   if (error) throw error;
 
   if (data.user) {
-    await syncProfileRole(data.user, data.user.email?.split("@")[0] || "User");
+    await ensureProfile(data.user, data.user.email?.split("@")[0] || "User");
   }
 
   return data;
@@ -170,19 +143,13 @@ async function requireAdmin() {
     return null;
   }
 
-  const emailAdmin = isAdminEmail(user.email);
-  let profile = await getProfile(user.id);
+  const profile = await getProfile(user.id);
 
-  if (emailAdmin && (!profile || profile.role !== "admin")) {
-    await syncProfileRole(user, getUserDisplayName(user));
-    profile = await getProfile(user.id);
-  }
-
-  if (!emailAdmin && (!profile || profile.role !== "admin")) {
+  if (profile?.role !== "admin") {
     showToast("Admin access only. Redirecting...", "error");
     setTimeout(() => (window.location.href = "index.html"), 1200);
     return null;
   }
 
-  return { user, profile: profile || { id: user.id, role: "admin", full_name: getUserDisplayName(user) } };
+  return { user, profile };
 }

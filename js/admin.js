@@ -148,15 +148,9 @@ async function ensureAdminAccess() {
     return false;
   }
 
-  const emailAdmin = isAdminEmail(user.email);
-  let profile = await getProfile(user.id);
+  const profile = await getProfile(user.id);
 
-  if (emailAdmin && (!profile || profile.role !== "admin")) {
-    await syncProfileRole(user, getUserDisplayName(user));
-    profile = await getProfile(user.id);
-  }
-
-  if (!emailAdmin && (!profile || profile.role !== "admin")) {
+  if (profile?.role !== "admin") {
     showToast("Admin access required to manage menu items.", "error");
     setTimeout(() => (window.location.href = "index.html"), 700);
     return false;
